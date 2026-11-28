@@ -1,0 +1,38 @@
+﻿@model IEnumerable<Lab1Var6.Controllers.ClubVm>
+@{
+    ViewData["Title"] = "Клубы";
+}
+
+<div class="container mt-5">
+    <div class="text-center mb-5">
+        <h1 class="display-5 fw-bold">🏒 Хоккейные клубы</h1>
+        <p class="text-muted">Выберите клуб, чтобы посмотреть игроков</p>
+    </div>
+
+    <div class="row g-3 justify-content-center">
+        @foreach (var club in Model)
+        {
+            <div class="col-md-4">
+                <a asp-action="Players" asp-route-clubId="@club.ClubID" class="text-decoration-none">
+                    <div class="card shadow-sm h-100 border-0 club-card">
+                        <div class="card-body text-center">
+                            <div class="display-4 mb-2">🏆</div>
+                            <h4 class="card-title text-dark mb-0">@club.ClubName</h4>
+                        </div>
+                    </div>
+                </a>
+            </div>
+        }
+    </div>
+</div>
+
+<style>
+    .club-card {
+        transition: transform .15s ease, box-shadow .15s ease;
+        background: linear-gradient(135deg, #f8f9fa, #e9ecef);
+    }
+    .club-card:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 8px 20px rgba(0,0,0,.15) !important;
+    }
+</style>

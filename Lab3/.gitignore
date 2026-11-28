@@ -1,0 +1,15 @@
+# .NET
+bin/
+obj/
+*.user
+*.db
+*.db-shm
+*.db-wal
+
+# Docker / local
+.vs/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

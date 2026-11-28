@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/Tools/">
+    <Project Path="Tools/PaymentTool/PaymentTool.csproj" />
+    <Project Path="Tools/RegistryTool/RegistryTool.csproj" />
+  </Folder>
+  <Project Path="ExternalApi/ExternalApi.csproj" />
+  <Project Path="Lab3.Tests/Lab3.Tests.csproj" />
+  <Project Path="OrdersClient/OrdersClient.csproj" />
+  <Project Path="OrdersService/OrdersService.csproj" />
+  <Project Path="PaymentService/PaymentService.csproj" />
+  <Project Path="ServiceRegistry/ServiceRegistry.csproj" />
+  <Project Path="ShopService/ShopService.csproj" />
+  <Project Path="WebClient/WebClient.csproj" />
+</Solution>

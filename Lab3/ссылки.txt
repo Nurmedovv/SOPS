@@ -1,0 +1,4 @@
+1. https://lab3-serviceregistry-production.up.railway.app/api/services — JSON  
+2. Там должен появиться ShopService  
+3. https://lab3-client-production.up.railway.app — «Обновить реестр» → оплата → товары  
+4. https://lab3-shop-production.up.railway.app/api/products без токена → 402

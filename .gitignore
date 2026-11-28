@@ -1,0 +1,83 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# NuGet
+*.nupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+*.nuget.props
+*.nuget.targets
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# IDE / VS Code
+.vs/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+*.rsuser
+*.swp
+*~
+
+# Rider
+.idea/
+*.sln.iml
+
+# Test / coverage
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+coverage*.info
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+!**/logs/.gitkeep
+
+# Local DB files (keep schema Access if intentional — uncomment to ignore)
+# *.accdb
+# *.mdb
+*.db
+*.db-shm
+*.db-wal
+
+# ROS 2 / Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+install/
+build/
+log/
+*.rviz.bak
+
+# Docker
+.docker/
+
+# MiMoCode / agent tooling
+.mimocode/

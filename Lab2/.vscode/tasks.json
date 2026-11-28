@@ -1,0 +1,65 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build: WcfService",
+      "command": "dotnet",
+      "type": "process",
+      "args": ["build", "${workspaceFolder}/2 Лаба/WcfService/WcfService.csproj", "/consoleloggerparameters:NoSummary"],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "build: GrpcService",
+      "command": "dotnet",
+      "type": "process",
+      "args": ["build", "${workspaceFolder}/2 Лаба/GrpcService/GrpcService.csproj", "/consoleloggerparameters:NoSummary"],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "build: Lab2Wcf",
+      "command": "dotnet",
+      "type": "process",
+      "args": ["build", "${workspaceFolder}/2 Лаба/Lab2Wcf/Lab2Wcf.csproj", "/consoleloggerparameters:NoSummary"],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "build: Lab2Grpc",
+      "command": "dotnet",
+      "type": "process",
+      "args": ["build", "${workspaceFolder}/2 Лаба/Lab2Grpc/Lab2Grpc.csproj", "/consoleloggerparameters:NoSummary"],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Запустить: WCF-служба (5201)",
+      "type": "shell",
+      "command": "dotnet run --project \"${workspaceFolder}/2 Лаба/WcfService\"",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "grp1" }
+    },
+    {
+      "label": "Запустить: gRPC-служба (5202)",
+      "type": "shell",
+      "command": "dotnet run --project \"${workspaceFolder}/2 Лаба/GrpcService\"",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "grp1" }
+    },
+    {
+      "label": "Запустить: Lab2Wcf (5301)",
+      "type": "shell",
+      "command": "dotnet run --project \"${workspaceFolder}/2 Лаба/Lab2Wcf\"",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "grp2" }
+    },
+    {
+      "label": "Запустить: Lab2Grpc (5302)",
+      "type": "shell",
+      "command": "dotnet run --project \"${workspaceFolder}/2 Лаба/Lab2Grpc\"",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "grp2" }
+    }
+  ]
+}

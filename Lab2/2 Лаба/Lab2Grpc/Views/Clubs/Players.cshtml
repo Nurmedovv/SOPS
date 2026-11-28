@@ -1,0 +1,98 @@
+@using System.Data
+@model DataTable
+@{
+    ViewData["Title"] = "Игроки клуба";
+    var clubs = ViewBag.Clubs as List<Lab2Grpc.Controllers.ClubVm> ?? new();
+    var columns = Model.Columns.Cast<DataColumn>().ToList();
+    int clubId = ViewBag.ClubId ?? 0;
+    var clubName = clubs.FirstOrDefault(c => c.ClubID == clubId)?.ClubName ?? "Клуб";
+}
+
+<div class="container-fluid mt-4 px-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1 class="mb-0">🏒 @clubName</h1>
+            <p class="text-muted mb-0">Игроков: @Model.Rows.Count</p>
+        </div>
+        <a asp-action="Index" class="btn btn-outline-secondary">← К списку клубов</a>
+    </div>
+
+    <div class="table-responsive shadow-sm rounded">
+        <table class="table table-hover align-middle mb-0 bg-white">
+            <colgroup>
+                <col style="width: 100px;" />
+                <col style="width: 70px;" />
+                <col style="width: 120px;" />
+                <col style="width: 120px;" />
+                <col style="width: 90px;" />
+                <col style="width: 130px;" />
+                <col style="width: 80px;" />
+                <col style="width: 80px;" />
+                <col style="width: 140px;" />
+                <col style="width: 110px;" />
+                <col style="width: 180px;" />
+                <col style="width: 150px;" />
+            </colgroup>
+            <thead class="table-dark">
+                <tr>
+                    @foreach (var col in columns)
+                    {
+                        <th class="text-nowrap">@col.ColumnName</th>
+                    }
+                    <th class="text-nowrap">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+            @foreach (DataRow row in Model.Rows)
+            {
+                var playerId = row["playerid"].ToString();
+                var formId = "f_" + playerId;
+
+                <tr>
+                    @foreach (var col in columns)
+                    {
+                        var name = col.ColumnName;
+                        var val = row[name]?.ToString() ?? "";
+
+                        <td>
+                        @if (name.Equals("playerid", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <span class="badge bg-secondary">@val</span>
+                        }
+                        else if (name.Equals("ClubID", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <select name="@name" form="@formId"
+                                    class="form-select form-select-sm fw-semibold"
+                                    style="min-width: 160px; background-color: #fff8e1;">
+                                @foreach (var club in clubs)
+                                {
+                                    if (club.ClubID.ToString() == val)
+                                    {
+                                        <option value="@club.ClubID" selected>@club.ClubName</option>
+                                    }
+                                    else
+                                    {
+                                        <option value="@club.ClubID">@club.ClubName</option>
+                                    }
+                                }
+                            </select>
+                        }
+                        else
+                        {
+                            <input type="text" name="@name" value="@val"
+                                   form="@formId" class="form-control form-control-sm" />
+                        }
+                        </td>
+                    }
+                    <td>
+                        <form id="@formId" asp-action="UpdatePlayer" method="post">
+                            <input type="hidden" name="playerid" value="@playerId" />
+                            <button type="submit" class="btn btn-success btn-sm w-100">💾 Сохранить</button>
+                        </form>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</div>

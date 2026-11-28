@@ -1,0 +1,22 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+COPY WebClient/WebClient.csproj WebClient/
+COPY ExternalApi/ExternalApi.csproj ExternalApi/
+RUN dotnet restore WebClient/WebClient.csproj
+RUN dotnet restore ExternalApi/ExternalApi.csproj
+
+COPY WebClient/ WebClient/
+COPY ExternalApi/ ExternalApi/
+RUN dotnet publish WebClient/WebClient.csproj -c Release -o /app/web /p:UseAppHost=false
+RUN dotnet publish ExternalApi/ExternalApi.csproj -c Release -o /app/ext /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+WORKDIR /app
+COPY --from=build /app/web /app/web
+COPY --from=build /app/ext /app/ext
+COPY start-both.sh /app/start-both.sh
+RUN sed -i 's/\r$//' /app/start-both.sh && chmod +x /app/start-both.sh
+EXPOSE 5104 5105
+ENV DEFAULT_PORT=5104
+CMD ["/bin/sh", "/app/start-both.sh"]

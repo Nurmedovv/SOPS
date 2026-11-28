@@ -1,0 +1,448 @@
+# ПРОЕКТ: Вариант 3 — «Автономное движение по заданной траектории и обход статического препятствия»
+
+Полное техническое описание для передачи в DeepSeek / любого LLM.
+Файл: `ПРОЕКТ_ПОЛНОЕ_ОПИСАНИЕ.txt`
+Язык: русский. Все пути указаны относительно рабочей копии.
+
+---
+
+## 1. ОБЩЕЕ ОПИСАНИЕ ЗАДАНИЯ
+
+Лабораторная работа (курс СОПС / программирование мобильных роботов).
+Задача:
+1. Движение робота по траектории «квадрат 2×2 м» в среде без препятствий (Demo 1).
+2. Движение из точки (0,0) в цель (4,4) с объездом статических препятствий по данным лидара (Demo 2).
+
+Требования из методички:
+- Среды: Gazebo 11 + RViz2 + TurtleBot3 (waffle_pi), ROS 2 Foxy.
+- Алгоритмы: конечный автомат (для квадрата), детерминированное поведение по данным датчиков (для обхода).
+- Результаты: демонстрация работы + пояснительная записка.
+
+Среда выполнения: VirtualBox, Ubuntu 20.04.6 LTS, ROS 2 Foxy, Python 3.8.
+
+---
+
+## 2. АРХИТЕКТУРА ПРОЕКТА
+
+```
+Windows 11 (хост)
+ └── VirtualBox 7.2.22
+      └── VM Ubuntu20_ROS2 (8 ГБ RAM, 6 CPU, Gazebo+RViz через WSLg-подобный GUI)
+           ├── Gazebo 11 (физика, мир, робот, препятствия)
+           ├── RViz2 (визуализация: модель, скан, цель, оси)
+           ├── ROS 2 Foxy (DDS-коммуникация узлов)
+           ├── Узлы simple_nav (Python):
+           │    ├── square_path        — конечный автомат квадрата
+           │    └── obstacle_avoider   — обход препятствий (wall-follow)
+           └── Robot Control Panel (tkinter) — управление
+```
+
+### Топики ROS 2
+| Тип | Топик | Кто публикует | Кто подписчик |
+|-----|-------|---------------|---------------|
+| geometry_msgs/Twist | /cmd_vel | square_path или obstacle_avoider | TurtleBot3 diff_drive |
+| nav_msgs/Odometry | /odom | gazebo diff_drive plugin | оба узла, панель |
+| sensor_msgs/LaserScan | /scan | gazebo ray plugin | obstacle_avoider |
+| rosgraph_msgs/Clock | /clock | gazebo | все (use_sim_time) |
+| geometry_msgs/PoseStamped | /goal_pose | RViz 2D Goal / панель | obstacle_avoider |
+| std_msgs/Float32 | /speed_scale | панель | obstacle_avoider |
+| visualization_msgs/Marker | /goal_marker, /goal_arrow, /goal_ring | obstacle_avoider | RViz |
+| visualization_msgs/Marker | /user_box_markers | панель | RViz |
+| tf2_msgs/TF | /tf, /tf_static | robot_state_publisher, diff_drive | RViz |
+
+### Узлы
+- square_path_node (скрипт square_path) — только Demo 1
+- simple_obstacle_avoider (скрипт obstacle_avoider) — только Demo 2
+- robot_state_publisher, gzserver, gzclient, rviz2 — из launch
+
+---
+
+## 3. СТРУКТУРА ФАЙЛОВ
+
+```
+Вариант3/
+├── README.md
+├── КАК_ЗАПУСКАТЬ.md
+├── ПРОЕКТ_ПОЛНОЕ_ОПИСАНИЕ.txt          ← этот файл
+├── Пояснительная_записка_Вариант3.docx
+├── shot_*.png, control_panel_*.png, desktop_*.png  (скриншоты)
+└── simple_nav_ws/
+    └── src/simple_nav/
+        ├── package.xml
+        ├── setup.py, setup.cfg
+        ├── resource/simple_nav
+        ├── simple_nav/
+        │   ├── __init__.py
+        │   ├── square_path.py          # узел Demo 1
+        │   └── obstacle_avoider.py     # узел Demo 2
+        ├── launch/
+        │   ├── sim.launch.py           # Gazebo + robot_state_publisher
+        │   ├── square.launch.py        # Demo 1
+        │   └── avoid.launch.py         # Demo 2 (аргументы goal_x, goal_y)
+        ├── worlds/
+        │   ├── empty_square.world      # пустой мир (квадрат)
+        │   └── obstacles.world         # 2 бокса (обход)
+        ├── rviz/
+        │   ├── view.rviz               # конфиг Demo 2 (цель, оси, маркеры)
+        │   └── view_square.rviz        # конфиг Demo 1 (без цели)
+        └── scripts/
+            ├── control_panel.py        # GUI-панель (tkinter)
+            ├── set_goal.sh, add_box.sh, rm_box.sh  # устарели, заменены панелью
+```
+
+В VM (после установки):
+- Домашний каталог: /home/ros
+- Проект: /home/ros/simple_nav_ws
+- Панель: /home/ros/Desktop/control_panel.py, run_panel.sh, RobotPanel.desktop
+- Панель также: ~/simple_nav_ws/src/simple_nav/scripts/control_panel.py
+- Логи: ~/demo1.log, ~/demo2.log, ~/panel_gz.log, ~/panel_cmds.log
+- Пароль пользователя VM: ros (логин ros)
+
+---
+
+## 4. АЛГОРИТМЫ
+
+### 4.1 Demo 1 — square_path.py (конечный автомат)
+
+Состояния: SIDE_1..SIDE_4 (движение к вершине), TURN_1..TURN_4 (пауза + разворот), DONE.
+
+Правило: НовоеСостояние = КА(Событие, ТекущееСостояние)
+
+Параметры (константы):
+- SIDE_LENGTH = 2.0 м
+- POSITION_TOLERANCE = 0.08 м
+- CORNER_PAUSE_SEC = 1.0 с
+- LINEAR_SPEED = 0.12 м/с
+- ANGULAR_SPEED = 0.6 рад/с
+- YAW_TOLERANCE = 0.05 рад
+
+Логика:
+- SIDE_k: ехать к вершине k (цель из corners), при |dist| < 0.08 → TURN_k, стоп, пауза 1 с, целевой yaw = (k)*90°
+- TURN_k: после паузы крутиться до |yaw_err| < 0.05; если k<4 → SIDE_{k+1}, если k=4 → DONE
+- DONE: нулевой Twist
+
+Вершины: (2,0), (2,2), (0,2), (0,0). Начало (0,0).
+
+### 4.2 Demo 2 — obstacle_avoider.py (wall-follow / Bug2)
+
+Конечный автомат: SEEK_GOAL | FOLLOW_WALL
+
+Параметры:
+- GOAL_X, GOAL_Y (по умолчанию 4.0, 4.0; меняются параметрами goal_x/goal_y или /goal_pose)
+- SAFE_DIST = 0.55 м (сектор ±28°)
+- FOLLOW_DIST = 0.40 м (дистанция до стены при обходе справа)
+- LINEAR_SPEED = 0.11 м/с (умножается на speed_scale)
+- TURN_SPEED = 0.55 рад/с
+- GOAL_TOLERANCE = 0.35 м
+- Гистерезис: во FOLLOW — после 3 тиков блока; из FOLLOW в SEEK — после 8 тиков свободного пути
+
+SEEK_GOAL:
+- сектор свободен → ехать к цели (с замедлением, если близко к препятствию)
+- сектор занят ≥3 тиков → FOLLOW_WALL, направление = сторона с бо́льшим просветом
+
+FOLLOW_WALL (правило правой руки):
+- впереди блок (front < SAFE) → поворот на месте влево (от стены)
+- справа > 1.6 м → потеряли стену, доворачивать вправо
+- справа < 0.22 м → слишком близко, доворачивать влево
+- иначе: вперёд + коррекция угла на (right_dist - FOLLOW_DIST)
+- выход в SEEK: front > SAFE*1.2 И направление на цель свободно (сектор ±35°) 8 тиков подряд
+
+Измерения из /scan: передний минимум ±28°, просвет лево/право ±90°±30°.
+
+### 4.3 Физика мира
+- max_step_size 0.001, solver quick, iters 150
+- contact_max_correcting_vel 200, contact_surface_layer 0.001
+- робот спавнится на z=0.15 (чтобы не проваливаться/не переворачиваться)
+- скорость ограничена 0.11–0.12 м/с, чтобы не опрокидываться при ударе
+
+---
+
+## 5. РОБОТ И СРЕДА
+
+### TurtleBot3 waffle_pi
+- Модель: model://turtlebot3_waffle_pi из turtlebot3_gazebo/models
+- Подключена в world-файле через <include> (НЕ через spawn_entity — URDF из turtlebot3_description не содержит gazebo-плагинов!)
+- Плагины в SDF модели: libgazebo_ros_diff_drive.so, ray_sensor, imu_sensor, camera, joint_state_publisher
+- Топики: /cmd_vel, /odom, /scan, /tf, /joint_states, /imu, /camera/*
+
+### Обязательные переменные окружения (иначе плагины не грузятся!)
+```
+export TURTLEBOT3_MODEL=waffle_pi
+export GAZEBO_PLUGIN_PATH=/opt/ros/foxy/lib:$GAZEBO_PLUGIN_PATH
+export GAZEBO_MODEL_PATH=/opt/ros/foxy/share/turtlebot3_gazebo/models:$GAZEBO_MODEL_PATH
+export DISPLAY=:0
+```
+Без GAZEBO_PLUGIN_PATH плагины diff_drive и т.д. молча не загружаются → нет /odom.
+
+### Миры
+- empty_square.world: ground_plane, sun, робот, физика. БЕЗ препятствий.
+- obstacles.world: то же + 2 бокса:
+  - box_1: pose 2.0 2.0 0.3, размер 0.6³, красный
+  - box_2: pose 3.0 1.4 0.25, размер 0.5³, поворот 0.4, синий
+  Имена моделей статичны, позиции редактируются в файле.
+
+---
+
+## 6. ЗАПУСК (ИЗ VM)
+
+### Способ 1 — панель (рекомендуется)
+1. VirtualBox → Ubuntu20_ROS2 (пароль ros)
+2. Двойной клик RobotPanel.desktop или ~/Desktop/run_panel.sh
+3. В панели: Demo 1 / Demo 2 / СТОП
+
+### Способ 2 — терминал
+```bash
+cd ~/simple_nav_ws
+source /opt/ros/foxy/setup.bash
+source install/setup.bash
+export TURTLEBOT3_MODEL=waffle_pi
+export GAZEBO_PLUGIN_PATH=/opt/ros/foxy/lib
+export GAZEBO_MODEL_PATH=/opt/ros/foxy/share/turtlebot3_gazebo/models
+ros2 launch simple_nav square.launch.py   # Demo 1
+ros2 launch simple_nav avoid.launch.py    # Demo 2
+# с параметром цели:
+ros2 launch simple_nav avoid.launch.py goal_x:=2.5 goal_y:=3.5
+```
+
+### Панель управления (control_panel.py)
+Карта слева (клик/перетаскивание):
+- Режим ЦЕЛЬ: клик = цель (зелёный круг), перетаскивание = перенос
+- Режим КОРОБКА: клик = бокс (оранжевый), перетаскивание = перенос
+- Синий треугольник = робот (обновляется из /odom ~12 FPS)
+- Красные квадраты = статические боксы Demo 2 (скрыты в Demo 1)
+- Оси: красная X, зелёная Y, сетка 1 м
+
+Справа:
+- Режим клика, размер коробки (0.2–1.5 м)
+- Скорость (0.3–2.5, шлёт /speed_scale, команда ТОЛЬКО при отпускании ползунка)
+- Demo 1, Demo 2, СТОП
+- Удалить мои коробки
+- Лог
+
+Важно: перед Demo панель синхронно убивает ВСЕ процессы (ros2 launch, lib/simple_nav, gzserver, gzclient, rviz2) с циклом повторов. Иначе накапливаются зомби-узлы, которые портят квадрат и «заставляют бегать цель».
+
+### Порядок с коробками (важно!)
+1. Сначала Demo 2, дождаться Gazebo (5–10 с)
+2. Потом ставить коробки (иначе Gazebo не запущен → ошибка в логе)
+3. Запуск Demo заново очищает список коробок (старый мир уничтожается)
+4. Коробки в RViz: топик /user_box_markers (кубы оранжевые)
+
+### RViz
+- Demo 1: view_square.rviz — БЕЗ маркеров цели
+- Demo 2: view.rviz — цель (сфера+кольцо+стрелка), оси Axes, UserBoxes, скан, SetGoal tool (2D Goal Pose → /goal_pose)
+
+### Gazebo
+- Insert → box → клик в мир = добавить модель (альтернатива панели)
+- Команда CLI: gz model --spawn-file file.sdf --model-name NAME -x X -y Y -z 0.25
+  (-x -y -z ОБЯЗАТЕЛЬНО: pose внутри SDF игнорируется!)
+
+---
+
+## 7. ПАРАМЕТРЫ И ГДЕ ИХ МЕНЯТЬ
+
+| Что | Файл | Поле |
+|-----|------|------|
+| Цель Demo 2 | avoid.launch.py аргументы | goal_x, goal_y |
+| Цель на лету | /goal_pose (RViz 2D Goal Pose, панель) | — |
+| Скорость | /speed_scale (панель) или | LINEAR_SPEED в obstacle_avoider.py |
+| Квадрат | square_path.py | SIDE_LENGTH, LINEAR_SPEED, CORNER_PAUSE_SEC |
+| Безопасность | obstacle_avoider.py | SAFE_DIST, FOLLOW_DIST |
+| Боксы мира | worlds/obstacles.world | <pose> и <size> |
+| Цель по умолчанию | obstacle_avoider.py | declare_parameter goal_x/goal_y = 4.0 |
+
+После правок: cd ~/simple_nav_ws && colcon build --symlink-install
+
+---
+
+## 8. СБОРКА
+
+```bash
+source /opt/ros/foxy/setup.bash
+cd ~/simple_nav_ws
+colcon build --symlink-install
+source install/setup.bash
+```
+Ожидаемый вывод: Summary: 1 package finished
+
+Python-синтаксис: python3 -m py_compile src/simple_nav/simple_nav/*.py src/simple_nav/scripts/control_panel.py
+
+---
+
+## 9. ДИАГНОСТИКА ПРОБЛЕМ (история реальных багов)
+
+### Накопление зомби-процессов (ГЛАВНЫЙ БАГ)
+Симптомы: квадрат не едет / едет криво; цель в RViz «бежит»; робот вразнобой.
+Причина: после нескольких запусков остаётся несколько square_path и obstacle_avoider (по 4–6 штук), все пишут в /cmd_vel, 4 шлют /goal_marker.
+Диагностика:
+```bash
+pgrep -a -f "lib/simple_nav|ros2 launch|gzserver"
+ros2 topic info /cmd_vel   # Publisher count должен быть 1
+ros2 node list             # не должно быть дублей
+```
+Лечение: пkill всех выше (панель делает это автоматически) или:
+```bash
+pkill -9 -f 'ros2 launch'; pkill -9 -f 'lib/simple_nav'
+pkill -9 -f gzserver; pkill -9 -f gzclient; pkill -9 -f rviz2
+```
+
+### Нет /odom, робот не едет
+Причина: не задан GAZEBO_PLUGIN_PATH → не грузится libgazebo_ros_diff_drive.so.
+Проверка: grep "diff_drive" лога gzserver. Лечение: export GAZEBO_PLUGIN_PATH=/opt/ros/foxy/lib
+
+### spawn_entity недоступен / робот без плагинов
+Причина: спавнили URDF из turtlebot3_description — в нём нет gazebo-плагинов.
+Решение: робот подключён <include> model://turtlebot3_waffle_pi прямо в .world.
+
+### Коробки не видны в Gazebo
+1. Gazebo не запущен (панель пишет ошибку)
+2. Не переданы -x -y (pose в SDF игнорируется gz model)
+3. Коробки поставлены ДО запуска / после перезапуска Demo (мир пересоздан)
+4. См. ~/panel_gz.log
+
+### Коробки не видны в RViz
+RViz не показывает модели Gazebo сам. Нужны маркеры /user_box_markers (панель публикует).
+
+### Робот переворачивается (pitch ~77°)
+Причина: высокая скорость + удар о бокс.
+Лечение: LINEAR_SPEED ≤ 0.12, spawn z=0.15, улучшенная физика solver.
+
+### Цель дёргается SEEK↔FOLLOW
+Лечение: гистерезис (3 тика вход, 8 тиков выход). Уже в коде.
+
+### rclpy: librclpy_common.so not found
+Панель запущена без source /opt/ros/foxy/setup.bash. Запускать через run_panel.sh.
+ВНИМАНИЕ: os.environ['LD_LIBRARY_PATH'] в процессе Python НЕ помогает динамическому линкеру — нужен source до старта python.
+
+### gnome-terminal из фонового процесса не работает
+Решение: демо запускаются через nohup bash -c без gnome-terminal.
+
+### VM aborted / powered off
+VirtualBox: File → Close → Power off, потом Start. Часто из-за гипервизора.
+
+---
+
+## 10. ПРОИЗВОДИТЕЛЬНОСТЬ
+
+- RTF (Real Time Factor) ~0.55–0.9 — зависит от Hyper-V
+- Hyper-V включён в Windows → VirtualBox работает через гипервизор Windows, −30–50% FPS
+- Отключение Hyper-V (параметры Windows → компоненты → отключить Hyper-V* + перезагрузка) ускорит симуляцию
+- VM: 8 ГБ RAM, 6 CPU (хватает для Gazebo+RViz)
+- Python-узлы не являются узким местом; переписывание на C++/Java даст 0–5% (не рекомендуется)
+- Ползунок скорости панели шлёт команду только при отпускании (debounce)
+
+---
+
+## 11. ИНСТАЛЛЯЦИЯ С НУЛЯ (КРАТКО)
+
+1. VirtualBox 7.2.22 + Extension Pack (D:\VirtualBox)
+2. Ubuntu 20.04.6 ISO (D:\ubuntu-20.04.6-desktop-amd64.iso)
+3. VM: 8 ГБ / 6 CPU / VMSVGA / 3D on, диск 50 ГБ
+4. В Ubuntu:
+   - ros-foxy-desktop, gazebo, turtlebot3-gazebo, rv2
+   - rosdep init/update
+   - GAZEBO_PLUGIN_PATH, GAZEBO_MODEL_PATH в ~/.bashrc
+5. colcon build simple_nav_ws
+6. Desktop: run_panel.sh, RobotPanel.desktop, control_panel.py
+7. Автологин GDM: user ros
+
+Установочные пакеты (apt):
+ros-foxy-desktop python3-rosdep python3-colcon-common-extensions
+ros-foxy-gazebo-ros-pkgs ros-foxy-turtlebot3-gazebo ros-foxy-turtlebot3-description ros-foxy-turtlebot3-teleop
+
+---
+
+## 12. КОНТРОЛЬНЫЕ ВОПРОСЫ (ответы для защиты)
+
+Q: Какое правило перехода состояний?
+A: НовоеСостояние = КонечныйАвтомат(Событие, ТекущееСостояние).
+
+Q: Сколько состояний у квадрата?
+A: 9: SIDE_1..4, TURN_1..4, DONE.
+
+Q: Как робот определяет препятствие?
+A: Минимум валидных дальностей в секторе ±28° перед роботом; если < 0.55 м — заблокировано.
+
+Q: Почему обход справа (правило правой руки)?
+A: Детерминированно: при блоке выбирается сторона с бо́льшим просветом, затем стена держится справа на 0.40 м до выхода к цели.
+
+Q: Как передаётся команда движения?
+A: geometry_msgs/Twist в /cmd_vel; дифф-драйв-плагин Gazebo преобразует в скорости колёс.
+
+Q: Зачем use_sim_time?
+A: Все узлы берут время из /clock Gazebo, чтобы синхронно работать с симуляцией.
+
+---
+
+## 13. КЛЮЧЕВЫЕ КОМАНДЫ СПРАВКИ
+
+```bash
+# статус
+pgrep -a -f "lib/simple_nav|ros2 launch|gzserver"
+ros2 node list
+ros2 topic info /cmd_vel
+
+# логи
+tail -f ~/demo2.log
+tail -f ~/panel_gz.log
+grep -E "Corner|COMPLETE|SEEK|FOLLOW|GOAL" ~/demo*.log
+
+# ручной запуск без панели
+source /opt/ros/foxy/setup.bash && source ~/simple_nav_ws/install/setup.bash
+export TURTLEBOT3_MODEL=waffle_pi
+export GAZEBO_PLUGIN_PATH=/opt/ros/foxy/lib
+export GAZEBO_MODEL_PATH=/opt/ros/foxy/share/turtlebot3_gazebo/models
+ros2 launch simple_nav avoid.launch.py
+
+# добавить коробку вручную
+gz model --spawn-file /tmp/b.sdf --model-name mybox -x 1.5 -y 2.0 -z 0.25
+
+# цель вручную
+ros2 topic pub --once /goal_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: 'odom'}, pose: {position: {x: 3.0, y: 5.0}, orientation: {w: 1.0}}}"
+```
+
+---
+
+## 14. ВЕРСИИ И ЗАВИСИМОСТИ
+
+| Компонент | Версия |
+|-----------|--------|
+| Windows | 10 Pro / 26H2 build 26300 (Hyper-V включён) |
+| VirtualBox | 7.2.22 (D:\VirtualBox) |
+| Ubuntu | 20.04.6 LTS (Focal) в VM |
+| ROS | 2 Foxy Fitzroy |
+| Gazebo | 11.11.0 |
+| TurtleBot3 | 2.2.3 |
+| Python | 3.8 |
+| Панель | tkinter (stdlib) |
+
+---
+
+## 15. ИЗВЕСТНЫЕ ОГРАНИЧЕНИЯ
+
+1. Гипервизор Hyper-V замедляет VirtualBox (не исправлено — нужна перезагрузка после отключения Hyper-V).
+2. Робот может кратковременно наклоняться при ударе (pitch до ~30°), при LINEAR_SPEED > 0.22 переворачивается.
+3. Коробки из панели исчезают при перезапуске Demo (мир пересоздаётся) — панель чистит список.
+4. RViz не отражает модели Gazebo напрямую — только через маркеры.
+5. Один мир Gazebo = одна сессия; два Demo одновременно нельзя.
+6. Скорость реального времени в VM ниже 1.0 (RTF).
+
+---
+
+## 16. ЧТО ДЕЛАТЬ, ЕСЛИ СПРОСЯТ «ПЕРЕПИСАТЬ НА C++?»
+
+Ответ: не нужно. Нагрузка — в Gazebo/физике/рендере, не в Python-узлах. Узлы потребляют <1% CPU. Переписывание не устранит логические баги (зомби-процессы, отсутствие env, игнор pose в SDF). Ожидаемый выигрыш <5% при неделях работы. Python выбран для скорости разработки и соответствия курсу.
+
+---
+
+## 17. СВЯЗЬ С ФАЙЛАМИ МЕТОДИЧКИ
+
+- Конечный автомат → square_path.py + раздел 4.1 + граф в Пояснительной записке
+- Детерминированное поведение по датчикам → obstacle_avoider.py + раздел 4.2
+- Демонстрация → README / КАК_ЗАПУСКАТЬ.md, скриншоты shot_*.png
+- Пояснительная записка → Пояснительная_записка_Вариант3.docx (включает граф КА)
+
+---
+
+КОНЕЦ ФАЙЛА.
+Для вопросов «как работает X», «почему баг Y», «что менять для Z» — отвечать по разделам 4, 6, 9, 13.

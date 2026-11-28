@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- общие DTO контракта WCF-службы -->
+    <Compile Include="..\Shared\Dtos.cs" Link="Shared\Dtos.cs" />
+    <Compile Include="..\Shared\FileLog.cs" Link="Shared\FileLog.cs" />
+  </ItemGroup>
+
+</Project>

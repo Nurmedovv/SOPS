@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>WcfService</AssemblyName>
+    <RootNamespace>WcfService</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- справочные сборки .NET Framework, чтобы собирать без Visual Studio -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.ServiceModel" />
+    <Reference Include="System.ServiceModel.Web" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Dtos.cs" Link="Shared\Dtos.cs" />
+    <Compile Include="..\Shared\PlayerId.cs" Link="Shared\PlayerId.cs" />
+    <Compile Include="..\Shared\FileLog.cs" Link="Shared\FileLog.cs" />
+  </ItemGroup>
+
+</Project>

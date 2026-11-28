@@ -1,0 +1,89 @@
+# ЛР3 — распределённая СОА в Docker-сети (не localhost).
+# Сервисы общаются по именам: service-registry, payment-service, ...
+# С хоста клиенты открываются как http://localhost:5104 / :5107
+
+services:
+  service-registry:
+    build: ./ServiceRegistry
+    container_name: lab3-registry
+    ports:
+      - "5101:5101"
+    environment:
+      ASPNETCORE_URLS: http://+:5101
+      RegistryUrl: http://service-registry:5101
+
+  payment-service:
+    build: ./PaymentService
+    container_name: lab3-payment
+    ports:
+      - "5102:5102"
+    environment:
+      ASPNETCORE_URLS: http://+:5102
+      RegistryUrl: http://service-registry:5101
+    depends_on:
+      - service-registry
+
+  external-api:
+    build: ./ExternalApi
+    container_name: lab3-external
+    ports:
+      - "5105:5105"
+    environment:
+      ASPNETCORE_URLS: http://+:5105
+
+  shop-service:
+    build: ./ShopService
+    container_name: lab3-shop
+    ports:
+      - "5103:5103"
+    environment:
+      ASPNETCORE_URLS: http://+:5103
+      ServiceName: ShopService
+      ServiceAddress: http://shop-service:5103
+      RegistryUrl: http://service-registry:5101
+    depends_on:
+      - service-registry
+
+  orders-service:
+    build: ./OrdersService
+    container_name: lab3-orders
+    ports:
+      - "5106:5106"
+    environment:
+      ASPNETCORE_URLS: http://+:5106
+      ServiceName: OrdersService
+      ServiceAddress: http://orders-service:5106
+      RegistryUrl: http://service-registry:5101
+    depends_on:
+      - service-registry
+
+  web-client:
+    build: ./WebClient
+    container_name: lab3-client1
+    ports:
+      - "5104:5104"
+    environment:
+      ASPNETCORE_URLS: http://+:5104
+      ServiceUrls__Registry: http://service-registry:5101
+      ServiceUrls__Payment: http://payment-service:5102
+      ServiceUrls__Shop: http://shop-service:5103
+      ServiceUrls__External: http://external-api:5105
+    depends_on:
+      - service-registry
+      - payment-service
+      - shop-service
+
+  orders-client:
+    build: ./OrdersClient
+    container_name: lab3-client2
+    ports:
+      - "5107:5107"
+    environment:
+      ASPNETCORE_URLS: http://+:5107
+      ServiceUrls__Registry: http://service-registry:5101
+      ServiceUrls__Payment: http://payment-service:5102
+      ServiceUrls__Orders: http://orders-service:5106
+    depends_on:
+      - service-registry
+      - payment-service
+      - orders-service

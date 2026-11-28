@@ -1,0 +1,169 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Заказы";
+}
+
+<h1>Управление заказами</h1>
+<p class="subtitle">Независимый клиент №2 · своя организация, свои токены</p>
+
+@if (!string.IsNullOrEmpty(Model.Message))
+{
+    <div class="alert alert-ok">@Model.Message</div>
+}
+@if (!string.IsNullOrEmpty(Model.Error))
+{
+    <div class="alert alert-error">@Model.Error</div>
+}
+
+<div class="grid">
+    <section class="card">
+        <div class="card-head">
+            <h2><span class="step">1</span>Реестр</h2>
+            <form method="post" asp-page-handler="Refresh">
+                <button class="btn btn-ghost btn-sm">Обновить</button>
+            </form>
+        </div>
+        @if (Model.Services.Count == 0)
+        {
+            <p class="empty">Реестр пуст.</p>
+        }
+        else
+        {
+            @foreach (var s in Model.Services)
+            {
+                <div class="service-item">
+                    <strong>@s.Name</strong>
+                    <div class="meta">
+                        @foreach (var m in s.Methods)
+                        {
+                            <div>· <code>@m.Name</code> — @m.Description</div>
+                        }
+                    </div>
+                </div>
+            }
+        }
+    </section>
+
+    <section class="card">
+        <div class="card-head">
+            <h2><span class="step">2</span>Оплата доступа</h2>
+        </div>
+        <form method="post" asp-page-handler="Pay">
+            <div class="field" style="margin-bottom:.7rem">
+                <label class="label">Организация</label>
+                <input asp-for="Organization" class="input" />
+            </div>
+            <div class="field" style="margin-bottom:.7rem">
+                <label class="label">Что оплачиваем</label>
+                <select asp-for="MethodName" class="select">
+                    <option value="orders.view">Просмотр заказов — orders.view</option>
+                    <option value="orders.edit">Ведение заказов — orders.edit</option>
+                </select>
+            </div>
+            <div class="row" style="margin-bottom:.7rem">
+                <div class="field">
+                    <label class="label">Действует с</label>
+                    <input asp-for="PaidFrom" class="input" type="datetime-local" />
+                </div>
+                <div class="field">
+                    <label class="label">По</label>
+                    <input asp-for="PaidTo" class="input" type="datetime-local" />
+                </div>
+            </div>
+            <button class="btn btn-primary">Оплатить и получить доступ</button>
+        </form>
+
+        @if (Model.Tokens.Count > 0)
+        {
+            <ul class="token-list">
+                @foreach (var kv in Model.Tokens)
+                {
+                    <li>
+                        <span class="pill">@(kv.Key == "orders.view" ? "Просмотр заказов" : "Ведение заказов")</span>
+                        <span class="token">@kv.Value</span>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+<section class="card" style="margin-top:1.15rem">
+    <div class="card-head">
+        <h2><span class="step">3</span>Заказы</h2>
+        <form method="post" asp-page-handler="Load">
+            <button class="btn btn-primary btn-sm">Показать заказы</button>
+        </form>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Model.ShopError))
+    {
+        <div class="alert alert-warn">@Model.ShopError</div>
+    }
+
+    @if (Model.Orders != null)
+    {
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:48px">ID</th>
+                    <th>Клиент / товар / статус</th>
+                    <th style="width:40%">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+            @foreach (var o in Model.Orders)
+            {
+                <tr>
+                    <td>@o.Id</td>
+                    <td colspan="2">
+                        <form method="post" asp-page-handler="Update" class="inline-form">
+                            <input type="hidden" name="id" value="@o.Id" />
+                            <input name="customer" value="@o.Customer" class="input" placeholder="Клиент" style="min-width:130px" />
+                            <input name="product" value="@o.Product" class="input" placeholder="Товар" style="min-width:150px" />
+                            <input name="quantity" value="@o.Quantity" class="input" type="number" style="width:65px" />
+                            <input name="status" value="@o.Status" class="input" placeholder="Статус" style="min-width:110px" />
+                            <button class="btn btn-ok btn-sm">Сохранить</button>
+                            <button type="submit" formaction="?handler=Delete" formmethod="post"
+                                    class="btn btn-danger btn-sm"
+                                    onclick="return confirm('Удалить заказ @o.Id?')">Удалить</button>
+                        </form>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+
+        <h2 style="margin:1.2rem 0 .6rem"><span class="step">+</span>Новый заказ</h2>
+        <form method="post" asp-page-handler="Create" class="row">
+            <div class="field">
+                <label class="label">Клиент</label>
+                <input name="customer" class="input" required />
+            </div>
+            <div class="field" style="flex:1.4">
+                <label class="label">Товар</label>
+                <input name="product" class="input" required />
+            </div>
+            <div class="field" style="max-width:100px">
+                <label class="label">Кол-во</label>
+                <input name="quantity" class="input" type="number" value="1" />
+            </div>
+            <div class="field" style="max-width:140px">
+                <label class="label">Статус</label>
+                <input name="status" class="input" value="Новый" />
+            </div>
+            <div class="field" style="flex:0;align-self:end">
+                <button class="btn btn-primary">Добавить</button>
+            </div>
+        </form>
+    }
+    else
+    {
+        <p class="empty">Оплатите «Просмотр заказов» и нажмите «Показать заказы».</p>
+    }
+</section>
+
+<p class="footer-note" style="color:var(--muted);font-size:.85rem;margin-top:1.2rem">
+    Первый клиент (товары): <a href="http://localhost:5104">http://localhost:5104</a>
+</p>

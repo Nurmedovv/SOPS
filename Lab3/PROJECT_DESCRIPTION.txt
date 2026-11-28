@@ -1,0 +1,411 @@
+================================================================================
+ЛАБОРАТОРНАЯ РАБОТА № 3 — ПОЛНОЕ ОПИСАНИЕ ПРОЕКТА
+Тема: распределённая система на парадигме СОА (Service-Oriented Architecture)
+Тема приложения: интернет-магазин компьютеров, периферии и комплектующих
+Стек: ASP.NET Core (.NET 10), Web API (minimal APIs), Razor Pages, SQLite (EF Core),
+      xUnit, Docker, Railway (облако). Язык интерфейса — русский.
+Исполнитель: один человек (вместо роли всей группы).
+GitHub: https://github.com/Nurmedovv/Lab3-SOA (private, ветка main)
+================================================================================
+
+--------------------------------------------------------------------------------
+1. ЗАДАНИЕ (кратко по условию)
+--------------------------------------------------------------------------------
+Разработать распределённую систему, включающую:
+- регистр (реестр) сервисов;
+- сервис оплаты;
+- несколько прикладных сервисов;
+- клиентов (приложений), использующих эти сервисы.
+
+Требования условий:
+- Часть функциональности клиента — через сторонний платный WebAPI (доступен только
+  организациям, оплатившим услугу).
+- Прикладные сервисы один раз регистрируются в реестре.
+- Сервис оплаты принимает оплату за конкретный метод конкретного сервиса за период
+  «с…по…», проверяет наличие сервиса и метода в реестре, выдаёт клиенту уникальный
+  токен и высылает тот же токен прикладному сервису вместе с интервалом и методом.
+- Клиент после оплаты обращается к сервису, присоединяя токен; сервис проверяет
+  токен и попадание текущего времени в оплаченный интервал; при совпадении —
+  разрешает использование метода.
+- Прикладной сервис: не менее двух доступных после оплаты методов, каждый метод
+  оплачивается отдельно; есть скрытые служебные методы.
+- Клиент должен уметь: запрос данных из удалённой БД; визуализацию таблицей;
+  редактирование строки в таблице с записью в БД; удаление строки с записью в БД;
+  добавление новой записи в БД.
+- Реестр: БД из 3 таблиц (уникальное имя+адрес сервиса; методы; аргументы методов).
+  Данные присылают сами прикладные сервисы. Клиенты должны удобно просматривать реестр.
+- Оснастки для тестирования реестра и оплаты (в задании упомянуты «мобильные»,
+  у нас — консольные утилиты).
+
+--------------------------------------------------------------------------------
+2. АРХИТЕКТУРА И СОСТАВ СИСТЕМЫ
+--------------------------------------------------------------------------------
+7 независимых процессов (каждый — отдельный ASP.NET Core хост, свой API, своя БД):
+
+Порт   Сервис            Файл-вход (ключевой)              Роль
+-----  ----------------  ---------------------------------  -----------------------------
+5101   ServiceRegistry   src/ServiceRegistry/
+                           ServiceRegistryHost.cs           Реестр: БД 3 таблицы, HTML+JSON
+5102   PaymentService    src/PaymentService/
+                           PaymentServiceHost.cs            Оплата метода → токен
+5103   ShopService       src/ShopService/
+                           ShopServiceHost.cs               Прикладной №1: товары (2 метода)
+5106   OrdersService     src/OrdersService/
+                           OrdersServiceHost.cs             Прикладной №2: заказы (2 метода)
+5104   WebClient         src/WebClient/
+                           WebClientHost.cs + Pages/        Клиент №1: реестр, оплата, CRUD товаров
+5107   OrdersClient      src/OrdersClient/
+                           OrdersClientHost.cs + Pages/     Клиент №2: реестр, оплата, CRUD заказов
+5105   ExternalApi       src/ExternalApi/
+                           ExternalApiHost.cs               Сторонний платный API: оценка доставки
+
+Консольные оснастки (Tools):
+- src/Tools/RegistryTool/RegistryToolHost.cs — просмотр реестра (команды 1/2/0)
+- src/Tools/PaymentTool/PaymentToolHost.cs  — оплата, список платежей, поиск по токену
+
+Тесты: src/Lab3.Tests/ — 22 теста xUnit (TokenAccessTests, RegistryTests,
+ShopServiceTests, OrdersServiceTests). Все проходят: 22 passed, 0 failed.
+
+Инфраструктурные файлы:
+- src/start-all.bat, start-all.ps1, stop-all.bat — локальный запуск всех сервисов
+- src/e2e-test.ps1 — сквозной smoke-тест (14 проверок, SMOKE TEST PASSED)
+- src/docker-compose.yml — локальная Docker-сеть (имена service-registry, payment-service, …)
+- Dockerfile в каждой сервисной папке (сборка на Railway)
+- README.md — быстрый старт; DEFENSE.md — защита; DEPLOY.md — деплой (Railway)
+
+--------------------------------------------------------------------------------
+3. КАК ЭТО РАБОТАЕТ (главный поток)
+--------------------------------------------------------------------------------
+A. Регистрация (однократно при старте прикладного сервиса):
+   ShopService/OrdersService стартуют → POST {RegistryUrl}/api/services/register
+   { name, address, methods: [ { name, description, arguments: [...] } ] }
+   Реестр пишет в SQLite: ServiceEntity → MethodEntity → ArgumentEntity (3 таблицы,
+   связи 1-м, cascade delete, уникальный индекс на имя сервиса).
+   Прикладной сервис при недоступном реестре повторяет попытку до 30 раз с интервалом 2 сек.
+
+B. Оплата:
+   Клиент → POST PaymentService /api/payments
+   { organization, serviceName, methodName, paidFrom, paidTo }  (время UTC)
+   1) PaymentService → GET Registry /api/services/{name}/methods/{method}
+      — если нет → 400 «не найдены в реестре».
+   2) PaymentService → GET /api/services/{name} — берёт адрес прикладного сервиса.
+   3) Генерирует токен = Guid.NewGuid().ToString("N") (32 hex-символа).
+   4) Сохраняет платёж в SQLite (payments.db): токен, орг., сервис, метод, период.
+   5) POST {service.Address}/api/payments/confirm
+      { token, organization, methodName, paidFrom, paidTo }  → прикладной сервис.
+   6) Возвращает клиенту JSON с token, organization, service, method, paidFrom, paidTo.
+
+C. Использование (доступ к платному методу):
+   Клиент → GET/POST/PUT/DELETE {ShopUrl}/api/...?token=...
+   Прикладной сервис проверяет в AccessStore / OrdersAccessStore:
+   - токен непустой;
+   - существует грант (token, method) с from ≤ DateTime.UtcNow ≤ to.
+   При успехе — обработка запроса; иначе HTTP 402 Payment Required
+   { "error": "Токен не оплачен для метода … или истёк период оплаты" }.
+
+D. Клиент (WebClient / OrdersClient):
+   - читает реестр и показывает сервисы/методы;
+   - форма оплаты (организация, «что оплачиваем» с русскими подписями, период);
+   - после оплаты токены хранятся в памяти процесса клиента (TokenState / dict);
+   - кнопка «Показать товары/заказы» → запрос с токеном → таблица;
+   - в строке таблицы: поля + «Сохранить» (PUT) + «Удалить» (DELETE);
+   - форма «Добавить» (POST); изменения перечитываются из БД сервиса.
+
+E. Сторонний платный API (ExternalApi):
+   GET /api/delivery/estimate?city=…&weightKg=…
+   Заголовок X-Api-Key: demo-shop-key → 200 { organization, city, weightKg, costRub, currency }
+   Без ключа → 402 { "error": "Доступ к API доставки не оплачен" }.
+   Оплаченный ключ: demo-shop-key → «ООО Компьютерный мир».
+   Формула: (300 + 50*вес) * factor(город): Москва 1.0, СПб 1.1, Казань 1.3,
+   Новосибирск 1.8, иначе 1.5; округление до 2 знаков.
+
+--------------------------------------------------------------------------------
+4. КОНТРАКТ API (по сервисам)
+--------------------------------------------------------------------------------
+--- ServiceRegistry (5101) ---
+POST /api/services/register
+  body: { name, address, methods: [ { name, description?, arguments: [ { name, type } ] } ] }
+  → 200 { id, name, address }
+GET  /api/services           → массив ServiceDto { id, name, address, methods[] }
+GET  /api/services/{name}    → ServiceDto или 404
+GET  /api/services/{name}/methods/{method} → 200 { exists: true } или 404
+GET  /                       → HTML-страница просмотра реестра (таблица сервисов)
+БД: registry.db, таблицы по сущностям Service/Method/Argument (EF Core SQLite).
+
+--- PaymentService (5102) ---
+POST /api/payments
+  body: { organization, serviceName, methodName, paidFrom, paidTo }
+  ошибки: 400 (пустые поля, paidFrom>paidTo, нет в реестре), 500 если confirm не прошёл
+  → 200 { token, organization, service, method, paidFrom, paidTo }
+GET  /api/payments/{token}  → платёж или 404
+GET  /api/payments           → список платежей
+БД: payments.db; используется Configuration["RegistryUrl"] (по умолчанию http://localhost:5101).
+
+--- ShopService (5103) ---
+Служебный: POST /api/payments/confirm  (скрытый, не для клиента)
+  body: { token, organization, methodName, paidFrom, paidTo } → 200 { status: "granted", … }
+Платный catalog.view:  GET  /api/products?token=…
+Платный catalog.edit:  POST   /api/products?token=…  body { name, category, price, quantity }
+                        PUT    /api/products/{id}?token=…  то же тело
+                        DELETE /api/products/{id}?token=…
+Без/не тем токеном → 402. Нет имени → 400. Нет id → 404.
+БД: shop.db, таблица Products (Id, Name, Category, Price, Quantity).
+Сид: 5 товаров (Intel i5-14600K, RTX 4060, Kingston 32GB, Samsung 980 Pro, Corsair RM750e).
+Саморегистрация: Name=ShopService, Address=Configuration["ServiceAddress"]
+  (localhost:5103 локально; на Railway — публичный URL).
+
+--- OrdersService (5106) ---
+Аналогично ShopService:
+  POST /api/payments/confirm (служебный)
+  GET    /api/orders?token=…           — orders.view
+  POST   /api/orders?token=…           — orders.edit
+  PUT    /api/orders/{id}?token=…      — orders.edit
+  DELETE /api/orders/{id}?token=…      — orders.edit
+БД: orders.db, таблица Orders (Id, Customer, Product, Quantity, Status).
+Сид: 3 заказа (Иванов/Петров/Сидорова).
+
+--- WebClient (5104) — Razor Pages ---
+Страница Index: 4 блока (шаги 1–4): реестр, оплата, таблица товаров, сторонний API.
+Handlers (POST): Refresh, Pay, LoadProducts, Create, Update, Delete, Delivery.
+Конфиг ServiceUrls:* — Registry, Payment, Shop, External (appsettings / env).
+Кнопка «Удалить» внутри формы редактирования: formaction="?handler=Delete".
+
+--- OrdersClient (5107) — Razor Pages ---
+Те же шаги для заказов: Refresh, Pay, Load, Create, Update, Delete.
+Конфиг ServiceUrls:Registry, Payment, Orders.
+Организация по умолчанию: «ИП Иванов (клиент №2)».
+
+--- ExternalApi (5105) ---
+GET /api/delivery/estimate?city&weightKg (+ X-Api-Key)
+GET / — HTML-справка.
+
+--------------------------------------------------------------------------------
+5. ПЛАТНЫЕ МЕТОДЫ (названия и суть)
+--------------------------------------------------------------------------------
+ShopService:
+  catalog.view — «Просмотр каталога товаров» (чтение списка)
+  catalog.edit — «Изменение каталога: добавить, изменить, удалить товар»
+
+OrdersService:
+  orders.view  — «Просмотр списка заказов»
+  orders.edit  — «Изменение заказов: добавить, изменить, удалить»
+
+В UI клиентов оплата подписана по-русски, код метода — вторым пунктом
+(например «Просмотр каталога — catalog.view»).
+Методы оплачиваются раздельно: catalog.view не даёт прав catalog.edit (покрыто тестом).
+
+--------------------------------------------------------------------------------
+6. ВРЕМЯ, ТОКЕН, БЕЗОПАСНОСТЬ
+--------------------------------------------------------------------------------
+- Все периоды приводятся к UTC (ToUniversalTime) при оплате и при grant.
+- Проверка: from <= DateTime.UtcNow <= to (границы включительно).
+- Токен: 32 символа hex (Guid N). Хранение:
+  * PaymentService — SQLite payments.db (источник правды о платеже);
+  * прикладной сервис — память процесса (AccessStore, lock, список грантов).
+  Важно: рестарт прикладного сервиса стирает выданные гранты (токены «сгорают»),
+  платежи в БД остаются. Для продакшена — JWT/HMAC или гранты в БД.
+- 401 vs 402: используется 402 Payment Required (модель платного доступа).
+- Сторонний API: ключ в заголовке X-Api-Key (демо-ключ demo-shop-key).
+- Несколько организаций: токены и гранты не пересекаются между организациями/методами.
+
+--------------------------------------------------------------------------------
+7. КОНФИГУРАЦИЯ (appsettings / переменные окружения)
+--------------------------------------------------------------------------------
+Локальные значения по умолчанию:
+  PaymentService:  RegistryUrl=http://localhost:5101
+  ShopService:     ServiceName=ShopService
+                   ServiceAddress=http://localhost:5103
+                   RegistryUrl=http://localhost:5101
+  OrdersService:   ServiceName=OrdersService
+                   ServiceAddress=http://localhost:5106
+                   RegistryUrl=http://localhost:5101
+  WebClient:       ServiceUrls:Registry/Payment/Shop/External = localhost:5101/5102/5103/5105
+  OrdersClient:    ServiceUrls:Registry/Payment/Orders = localhost:5101/5102/5106
+
+Docker-compose (имена сети):
+  service-registry, payment-service, shop-service, orders-service,
+  external-api, web-client, orders-client;
+  ServiceUrls__Registry=http://service-registry:5101 и т.д.
+
+Railway (продакшен, публичные URL):
+  https://lab3-serviceregistry-production.up.railway.app  (registry)
+  https://lab3-payment-production.up.railway.app          (payment)
+  https://lab3-shop-production.up.railway.app             (shop)
+  https://lab3-client-production.up.railway.app           (client1)
+Variables на Railway:
+  payment: RegistryUrl=https://lab3-serviceregistry-production.up.railway.app
+  shop:    RegistryUrl=https://lab3-serviceregistry-production.up.railway.app
+           ServiceAddress=https://lab3-shop-production.up.railway.app
+           ServiceName=ShopService
+  client:  ServiceUrls__Registry=https://lab3-serviceregistry-production.up.railway.app
+           ServiceUrls__Payment=https://lab3-payment-production.up.railway.app
+           ServiceUrls__Shop=https://lab3-shop-production.up.railway.app
+Dockerfile: ENV DEFAULT_PORT=51xx; CMD sh -c "ASPNETCORE_URLS=http://+:${PORT:-$DEFAULT_PORT} exec dotnet X.dll"
+  → Railway подставляет свой PORT; локально используется DEFAULT_PORT.
+
+--------------------------------------------------------------------------------
+8. ЛОКАЛЬНЫЙ ЗАПУСК И ТЕСТЫ
+--------------------------------------------------------------------------------
+Локально (отладка):
+  cd src
+  powershell -ExecutionPolicy Bypass -File .\start-all.ps1
+  или start-all.bat  (7 окон cmd, откроет http://localhost:5104)
+  Остановка: stop-all.bat
+  Smoke:     powershell -ExecutionPolicy Bypass -File .\e2e-test.ps1  → OK=14 FAIL=0
+  Юнит/интегро: dotnet test src/Lab3.Tests/Lab3.Tests.csproj → 22 passed
+Порядок подъёма: Registry → Payment/External → Shop/Orders → клиенты.
+WebApplicationFactory в тестах: Program остаётся public partial; в тестах
+  extern alias Shop/Registry/Orders из-за одинаковых типов Program в разных сборках.
+
+--------------------------------------------------------------------------------
+9. ТЕСТЫ (что именно проверяют)
+--------------------------------------------------------------------------------
+TokenAccessTests (8): валидный грант; нет токена→402; неизвестный токен→402;
+  чужой метод→402; истёкший период→402; будущий период→402; два токена не мешают;
+  локальное время корректно переводится в UTC.
+RegistryTests (4): регистрация+список; проверка существующего метода 200;
+  несуществующего 404; HTML главной.
+ShopServiceTests (5): без токена 402; чтение с catalog.view; запись с catalog.edit;
+  POST только с view → 402; удаление с edit.
+OrdersServiceTests (5): 402 без токена; чтение orders.view; создание; обновление
+  (персистентность); удаление.
+
+e2e-test.ps1 (14): реестр и методы; 402 shop/orders; оплата catalog.view;
+  чтение товаров; create/update/delete; заказы; доставка с ключом; 402 без ключа.
+
+--------------------------------------------------------------------------------
+10. ИНТЕРФЕЙС (что видит пользователь)
+--------------------------------------------------------------------------------
+Тёмная тема с 3D/анимациями (GPU: transform/opacity, cardIn, float orbs, hover 3D).
+Клиент №1 (сине-фиолетовый) и №2 (бирюзовый) — разные акценты.
+Блоки: 1 Реестр (обновить, список сервисов и методов) | 2 Оплата (организация,
+выпадающий список «что оплачиваем», период, кнопка, чипы токенов) |
+3 Таблица (показать, inline-редактирование, удалить, добавить) |
+4 Доставка (город, вес, расчёт). Внизу ссылки на второй клиент и реестр.
+Топбар: брендинг + адреса портов. Шаги нумерованы 1–4.
+
+--------------------------------------------------------------------------------
+11. СООТВЕТСТВИЕ УСЛОВИЮ (аудит)
+--------------------------------------------------------------------------------
+✅ Реестр, 3 таблицы, данные от сервисов, HTML-просмотр
+✅ Оплата за период, проверка в реестре, токен клиенту и сервису
+✅ ≥2 платных метода на сервис, раздельная оплата, скрытый confirm
+✅ Проверка токена и времени → 402
+✅ Несколько прикладных сервисов (2) и клиентов (2)
+✅ Удалённая БД, таблица, правка, удаление, добавление
+✅ Сторонний платный WebAPI (доставка)
+✅ Однократная регистрация, ретраи при старте
+⚠️ Оснастки: консольные, а не «мобильные» (формулировка для защиты:
+   «функционал сохранён, реализован как консольные утилиты для автономной работы»)
+⚠️ Локально 7 сервисов; в облаке задеплоен минимальный контур из-за лимита
+   бесплатного Railway (4 сервиса): registry, payment, shop, client1.
+   OrdersService/OrdersClient/ExternalApi — локально (start-all.bat), та же схема.
+
+--------------------------------------------------------------------------------
+12. ЧАСТЫЕ ВОПРОСЫ И ОТВЕТЫ (для DeepSeek / защиты)
+--------------------------------------------------------------------------------
+Q: Зачем нужен реестр?
+A: Единый каталог (service discovery): клиент и платёжный сервис находят адрес и
+   методы провайдера, не зашивая их жёстко. Классическая схема СОА:
+   клиент → каталог → провайдер.
+
+Q: Почему 402, а не 401/403?
+A: 401 — не аутентифицирован, 403 — нет прав; 402 Payment Required — доступ
+   оплачен. У нас бизнес-модель «платного метода».
+
+Q: Как защита от подделки токена?
+A: Токен выдаёт только сервис оплаты и напрямую шлёт его в прикладной сервис
+   (confirm). Клиент не может зарегистрировать грант сам. Ограничение: токен —
+   не подписан (GUID); в продакшене — HMAC/JWT с ключом сервиса оплаты.
+
+Q: Что будет при рестарте ShopService?
+A: Гранты в памяти сотрутся; уже выданные токены перестанут работать до новой
+   оплаты. Платежи сохраняются в payments.db. Обоснование: для демонстрации.
+
+Q: Чем read/write (view/edit) отличаются?
+A: Разные методы → раздельная оплата. Оплаченный catalog.view не даёт catalog.edit
+   (есть тест).
+
+Q: Как клиенты «не локально»?
+A: Railway: 4 сервиса с публичными *.up.railway.app; адреса — в Variables,
+   не localhost. Docker-compose (локально) — сетевые имена контейнеров.
+
+Q: Сколько БД?
+A: 4 SQLite: registry.db, payments.db, shop.db, orders.db (+ orders.db у OrdersService).
+
+Q: Как регистрируются сервисы?
+A: POST /api/services/register при ApplicationStarted; при ошибке — до 30 попыток
+   каждые 2 сек. Повторная регистрация с тем же именем заменяет запись (delete+insert).
+
+Q: Что если не заполнить ServiceAddress?
+A: PaymentService не сможет отправить confirm → оплата вернёт 500/problem.
+   ServiceAddress должен быть URL, доступным из контейнера payment.
+
+Q: Где хранятся токены клиента?
+A: В памяти WebClient/OrdersClient (TokenState / Dictionary). Не в cookies.
+   Один процесс клиента — одна сессия токенов (для демо допустимо).
+
+Q: Формула доставки?
+A: cost = round((300 + 50*weightKg) * cityFactor, 2); cityFactor: Москва 1.0,
+   СПб 1.1, Казань 1.3, Новосибирск 1.8, прочие 1.5.
+
+Q: Какие порты локально?
+A: 5101 registry, 5102 payment, 5103 shop, 5104 client1, 5105 external,
+   5106 orders, 5107 client2.
+
+Q: Почему в Dockerfile ${PORT}?
+A: Railway/облака меняют порт контейнера; приложение должно слушать $PORT,
+   иначе прокси не достучится. Локально fallback на DEFAULT_PORT.
+
+Q: Что делает e2e-test.ps1?
+A: 14 проверок end-to-end: реестр, 402, оплата, CRUD, заказы, внешний API.
+
+Q: Почему тесты используют extern alias?
+A: В нескольких assembly лежит тип Program (top-level statements) — конфликт имён
+   в Lab3.Tests; alias Shop/Registry/Orders разводит типы.
+
+Q: Плановые доработки?
+A: JWT, гранты в БД, второй/третий прикладный сервис на облаке (лимит free),
+   Docker Compose в облаке/VPS, отчёт со скриншотами.
+
+--------------------------------------------------------------------------------
+13. СТРУКТУРА РЕПОЗИТОРИЯ
+--------------------------------------------------------------------------------
+Lab3/
+  README.md, DEFENSE.md, DEPLOY.md, .gitignore
+  src/
+    Lab3.slnx
+    start-all.bat, start-all.ps1, stop-all.bat, e2e-test.ps1, docker-compose.yml
+    ServiceRegistry/  ServiceRegistryHost.cs, Dockerfile, appsettings.json, …
+    PaymentService/   PaymentServiceHost.cs, Dockerfile, …
+    ShopService/      ShopServiceHost.cs, Dockerfile, …
+    OrdersService/    OrdersServiceHost.cs, Dockerfile, …
+    ExternalApi/      ExternalApiHost.cs, Dockerfile, …
+    WebClient/        WebClientHost.cs, Pages/Index.cshtml(.cs), Pages/Shared/_Layout.cshtml
+    OrdersClient/     OrdersClientHost.cs, Pages/Index.cshtml(.cs), Pages/Shared/_Layout.cshtml
+    Tools/RegistryTool/RegistryToolHost.cs
+    Tools/PaymentTool/PaymentToolHost.cs
+    Lab3.Tests/       TokenAccessTests.cs, RegistryTests.cs, ShopServiceTests.cs,
+                      OrdersServiceTests.cs, Lab3.Tests.csproj
+
+--------------------------------------------------------------------------------
+14. КЛЮЧЕВЫЕ ЦИТЫ ДЛЯ ЗАЩИТЫ
+--------------------------------------------------------------------------------
+«Система построена по треугольной схеме СОА: клиент — каталог (реестр) —
+ провайдер. Платёжный сервис — биллинг: он валидирует контракт в каталоге,
+ выдаёт токен доступа к конкретному методу на период и уведомляет провайдера.
+ Провайдер доверяет только токену, полученному от биллинга; без него — 402.
+ Каждый сервис — отдельный процесс с собственным API и БД; в облаке —
+ сетевые адреса, не localhost.»
+
+«Для автономной работы одного исполнителя оснастки реализованы консольными
+ утилитами; полный функционал проверки реестра и оплаты сохранён.»
+
+«Бесплатный тариф Railway — 4 сервиса, поэтому в облаке минимальный контур
+ (реестр, оплата, магазин, клиент); пара Orders* и сторонний API демонстрируются
+ локально той же схемой — код идентичен, отличаются только адреса в конфиге.»
+
+================================================================================
+Конец файла. Обновлялся вместе с проектом: Dockerfile CMD (одна строка),
+деплой Railway, URL *.up.railway.app.
+================================================================================

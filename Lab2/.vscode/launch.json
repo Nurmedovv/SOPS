@@ -1,0 +1,65 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "WCF-служба (5201)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build: WcfService",
+      "program": "${workspaceFolder}/2 Лаба/WcfService/bin/Debug/net48/WcfService.exe",
+      "cwd": "${workspaceFolder}/2 Лаба/WcfService",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "gRPC-служба (5202)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build: GrpcService",
+      "program": "${workspaceFolder}/2 Лаба/GrpcService/bin/Debug/net10.0/GrpcService.dll",
+      "cwd": "${workspaceFolder}/2 Лаба/GrpcService",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Lab2Wcf — приложение (5301)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build: Lab2Wcf",
+      "program": "${workspaceFolder}/2 Лаба/Lab2Wcf/bin/Debug/net10.0/Lab2Wcf.dll",
+      "cwd": "${workspaceFolder}/2 Лаба/Lab2Wcf",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://localhost:5301"
+      },
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Lab2Grpc — приложение (5302)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build: Lab2Grpc",
+      "program": "${workspaceFolder}/2 Лаба/Lab2Grpc/bin/Debug/net10.0/Lab2Grpc.dll",
+      "cwd": "${workspaceFolder}/2 Лаба/Lab2Grpc",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://localhost:5302"
+      },
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    }
+  ],
+  "compounds": [
+    {
+      "name": "▶ Вариант 1.1: WCF-служба + приложение",
+      "configurations": ["WCF-служба (5201)", "Lab2Wcf — приложение (5301)"],
+      "stopAll": true
+    },
+    {
+      "name": "▶ Вариант 1.2: gRPC-служба + приложение",
+      "configurations": ["gRPC-служба (5202)", "Lab2Grpc — приложение (5302)"],
+      "stopAll": true
+    }
+  ]
+}
